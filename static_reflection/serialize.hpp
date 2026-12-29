@@ -33,11 +33,12 @@ uint32_t serialize_array(const void *array, uint32_t elem_size, uint32_t num_ele
 
 template <typename T>
 uint32_t serialize(const T& value, binser::WriteBuffer& buffer, std::size_t depth) {
-  // constexpr std::meta::info info = ^^T;
   uint32_t remaining_size = buffer.remainSize();
 
+  #if DEBUG_ENABLED
   // テンプレート引数 T の型名を取得
   constexpr std::string_view type_name = std::meta::display_string_of(^^T);
+  #endif
 
   if constexpr (std::is_class<T>::value) { // T が class or struct 
 

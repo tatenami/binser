@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <meta>
-#include <string_view>
 #include <type_traits>
 
 #include "debug.hpp"
@@ -20,14 +19,16 @@ uint32_t deserialize_array(void *array, uint32_t elem_size, uint32_t num_elem, b
 
   remaining_size = buffer.read(array, byte_size);
 
-
   return remaining_size;
 }
 
 template <typename T>
 uint32_t deserialize(T& value, binser::ReadBuffer& buffer, std::size_t depth = 0) {
-  constexpr std::string_view type_name = std::meta::display_string_of(^^T);
   uint32_t remaining_size = buffer.remainSize();
+
+  #if DEBUG_ENABLED
+  constexpr std::string_view type_name = std::meta::display_string_of(^^T);
+  #endif
 
   if constexpr (std::is_class<T>::value) {
     #if DEBUG_ENABLED
