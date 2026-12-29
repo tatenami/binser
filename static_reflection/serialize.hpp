@@ -1,109 +1,171 @@
+#pragma once
+
 #include <cstddef>
-#include <stdint.h>
+#include <cstdint>
 #include <meta>
 #include <type_traits>
 #include <string_view>
 
-#include <cstdio>
-#include <iostream>
+#include "debug.hpp"
 
-void print_indent(std::size_t depth) {
-  for (std::size_t i = 0; i < depth; ++i) {
-    std::printf("  ");
-  }
-}
+#include "buffer.hpp"
 
-template <typename T>
-void serialize_array(const T& array, std::size_t size, std::size_t depth) {
-  using type = std::remove_extent_t<T>;
-  constexpr std::size_t type_size = sizeof(type);
+uint32_t serialize_array(const void *array, uint32_t elem_size, uint32_t num_elem, binser::WriteBuffer& buffer) {
+  uint32_t byte_size = elem_size * num_elem;
+  uint32_t remaining_size = buffer.remainSize();
 
-  std::printf("[ ");
-
-  for (int i = 0; i < size; i++) {
-    // static_cast<type>(*(buffer->buf)) = array[i];
-    // buffer->position += type_size;
-    std::cout << array[i];
-
-    if (i + 1 < size) {
-      std::printf(", ");
-    }
+  if (remaining_size < byte_size) {
+    return 0;
   }
 
-  std::printf(" ]");
+  remaining_size = buffer.write(array, byte_size);
+
+  return remaining_size;
 }
 
-void serialize_string(const std::string_view& str) {
-  std::printf("'%s'", str.data());
-}
+
+// uint32_t serialize_string(const std::string_view& str, binser::WriteBuffer& buffer) {
+//   // std::printf("'%s'", str.data());
+//   uint32_t remaining_size = buffer.write((uint8_t *)str.data(), str.size());
+
+//   return remaining_size;
+// }
 
 template <typename T>
-void serialize(const T& value, std::size_t depth) {
+uint32_t serialize(const T& value, binser::WriteBuffer& buffer, std::size_t depth) {
   // constexpr std::meta::info info = ^^T;
+  uint32_t remaining_size = buffer.remainSize();
 
-  constexpr std::string_view name = std::meta::display_string_of(^^T);
+  // テンプレート引数 T の型名を取得
+  constexpr std::string_view type_name = std::meta::display_string_of(^^T);
 
-  if constexpr (std::is_class_v<T>) { // T が class or struct 
+  if constexpr (std::is_class<T>::value) { // T が class or struct 
 
-    std::printf("<%s> {\n", name.data());
+    #if DEBUG_ENABLED
+    std::printf("<%s> {\n", type_name.data());
+    #endif
 
-    static constexpr auto members = std::define_static_array(
+    // メンバの meta 情報を取得
+    static constexpr auto members_info_array = std::define_static_array(
       std::meta::nonstatic_data_members_of(^^T, std::meta::access_context::unchecked())
     );
 
-    template for (
-      constexpr auto member: members)
+    // 各メンバについて，再帰的に serialize を呼び出す
+    template for (constexpr auto member_info: members_info_array)
     {
+      #if DEBUG_ENABLED
       print_indent(depth + 1);
+      #endif
 
-      constexpr auto member_name = std::meta::identifier_of(member);
+      constexpr auto member_name = std::meta::identifier_of(member_info);
 
+      #if DEBUG_ENABLED
       std::printf("%s: ", member_name.data());
+      #endif
 
-      serialize(value.[:member:], depth + 1);
+      remaining_size = serialize(value.[:member_info:], buffer, depth + 1);
+      if (remaining_size == 0) {
+        #if DEBUG_ENABLED
+        std::printf("Error: Buffer overflow while writing member '%s'.\n", member_name.data());
+        #endif
+        return 0;
+      }
 
+      #if DEBUG_ENABLED
       std::printf("\n");
+      #endif
     }
 
+    #if DEBUG_ENABLED
     print_indent(depth);
     std::printf("}");
+    #endif
   }
   else if constexpr (std::is_array_v<T>) { // T が配列
-    constexpr std::size_t size = std::extent_v<T>;
-    using elem_t = std::remove_extent_t<T>;
+    // 配列の要素数を取得
+    constexpr std::size_t size = std::extent<T>::value;
+    // 配列の要素型を取得
+    using elem_t = std::remove_extent<T>::type;
 
-    // elem_t が配列でなく，かつ is_class でないなら，直の for で展開
-    if constexpr (std::is_same_v<std::remove_cv_t<elem_t>, char>) {
-      std::printf("<%s> ", name.data());
-      serialize_string(std::string_view{value, size});
-    }
-    else if constexpr (
+    if constexpr ( // 配列要素が 配列 or 構造体(class)
       std::is_array_v<elem_t> || std::is_class_v<elem_t> 
-    ) {
-      std::printf("<%s> [\n", name.data());
+    ) { 
+      #if DEBUG_ENABLED
+      std::printf("<%s> [\n", type_name.data());
+      #endif
 
-      for (int i = 0; i < size; i++) {
+      for (std::size_t i = 0; i < size; i++) {
+        #if DEBUG_ENABLED
         print_indent(depth + 1);
+        #endif
 
-        serialize(value[i], depth + 1);
+        remaining_size = serialize(value[i], buffer, depth + 1);
+        if (remaining_size == 0) {
+          #if DEBUG_ENABLED
+          std::printf("Error: Buffer overflow while writing array element.\n");
+          #endif
+          return 0;
+        }
 
+        #if DEBUG_ENABLED
         if (i + 1 < size) {
           std::printf(",");
         }
-
         std::printf("\n");
+        #endif
       }
 
+      #if DEBUG_ENABLED
       print_indent(depth);
       std::printf("]");
+      #endif
     }
-    else {
-      std::printf("<%s> ", name.data());
-      serialize_array(value, size, depth);
+    else { // 配列の要素 elem_t が配列でなく，かつ is_class でないなら，直の for で展開
+
+      #if DEBUG_ENABLED
+      std::printf("<%s> ", type_name.data());
+      #endif 
+
+      remaining_size = serialize_array(value, sizeof(elem_t), size, buffer);
+      
+      #if DEBUG_ENABLED
+      std::printf("[");
+      for (uint32_t i = 0; i < size; i++) {
+        std::cout << value[i];
+        if (i != size - 1) {
+          std::printf(", ");
+        }
+      }
+      std::printf("]");
+      #endif
+
+      if (remaining_size == 0) {
+        #if DEBUG_ENABLED
+        std::printf("Error: Buffer overflow while writing array.\n");
+        #endif
+        return 0;
+      }
     }
   }
   else { // 基本型
-    std::printf("<%s> ", name.data());
+    #if DEBUG_ENABLED
+    std::printf("<%s> ", type_name.data());
     std::cout << value;
+    #endif
+
+    remaining_size = buffer.write((uint8_t *)(&value), sizeof(T));
   }
+
+  if (remaining_size == 0) {
+    #if DEBUG_ENABLED
+    std::printf("Error: Buffer overflow while writing value.\n");
+    #endif
+    return 0;
+  }
+
+  #if DEBUG_ENABLED
+  // std::printf("\n");
+  #endif
+
+  return remaining_size;
 }
